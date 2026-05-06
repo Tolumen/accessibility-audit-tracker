@@ -1,18 +1,68 @@
-import { useState } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { CATEGORIES, STATUS_CONFIG } from '../data/checks'
 import { categoryPageStats, pageStats } from '../utils/stats'
 import StatusDot from './StatusDot'
+import ScreenshotModal from './ScreenshotModal'
 
 const ALL_CATEGORY_IDS = CATEGORIES.map((c) => c.id)
 
 export default function AuditTable({
   project, filter, onUpdateCheck, onUpdateNotes, onDeletePage, onRenamePage,
+  onAddScreenshot, onRemoveScreenshot,
 }) {
-  const [expanded, setExpanded] = useState(new Set(ALL_CATEGORY_IDS))
+  const [expanded, setExpanded] = useState(new Set())
   const [editingNotes, setEditingNotes] = useState(null)
   const [editingPageId, setEditingPageId] = useState(null)
   const [editingPageName, setEditingPageName] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(null)
+  const [screenshotPageId, setScreenshotPageId] = useState(null)
+
+  const scrollRef = useRef(null)
+  const topScrollRef = useRef(null)
+  const isDragging = useRef(false)
+  const dragStart = useRef({ x: 0, y: 0, scrollLeft: 0, scrollTop: 0 })
+
+  const syncFromMain = useCallback(() => {
+    if (topScrollRef.current && scrollRef.current)
+      topScrollRef.current.scrollLeft = scrollRef.current.scrollLeft
+  }, [])
+  const syncFromTop = useCallback(() => {
+    if (scrollRef.current && topScrollRef.current)
+      scrollRef.current.scrollLeft = topScrollRef.current.scrollLeft
+  }, [])
+
+  const onMouseDown = useCallback((e) => {
+    if (e.button !== 0) return
+    isDragging.current = true
+    dragStart.current = {
+      x: e.clientX, y: e.clientY,
+      scrollLeft: scrollRef.current.scrollLeft,
+      scrollTop: scrollRef.current.scrollTop,
+    }
+    scrollRef.current.style.cursor = 'grabbing'
+    e.preventDefault()
+  }, [])
+  const onMouseMove = useCallback((e) => {
+    if (!isDragging.current) return
+    scrollRef.current.scrollLeft = dragStart.current.scrollLeft - (e.clientX - dragStart.current.x)
+    scrollRef.current.scrollTop = dragStart.current.scrollTop - (e.clientY - dragStart.current.y)
+  }, [])
+  const onMouseUp = useCallback(() => {
+    isDragging.current = false
+    if (scrollRef.current) scrollRef.current.style.cursor = 'grab'
+  }, [])
+
+  const topScrollInnerRef = useRef(null)
+  useEffect(() => {
+    const update = () => {
+      if (topScrollInnerRef.current && scrollRef.current)
+        topScrollInnerRef.current.style.width = scrollRef.current.scrollWidth + 'px'
+    }
+    update()
+    const ro = new ResizeObserver(update)
+    if (scrollRef.current) ro.observe(scrollRef.current)
+    return () => ro.disconnect()
+  }, [expanded])
 
   const pages = project.pages.filter((page) => {
     if (filter === 'failures') return pageStats(page).fail > 0
@@ -52,6 +102,20 @@ export default function AuditTable({
 
   return (
     <>
+      {/* Screenshots modal */}
+      {screenshotPageId !== null && (() => {
+        const page = project.pages.find((p) => p.id === screenshotPageId)
+        return page ? (
+          <ScreenshotModal
+            projectId={project.id}
+            page={page}
+            onClose={() => setScreenshotPageId(null)}
+            onAdd={onAddScreenshot}
+            onRemove={onRemoveScreenshot}
+          />
+        ) : null
+      })()}
+
       {/* Notes modal */}
       {editingNotes !== null && (() => {
         const page = project.pages.find((p) => p.id === editingNotes)
@@ -93,8 +157,27 @@ export default function AuditTable({
         </div>
       </div>
 
+      {/* Top scrollbar mirror */}
+      <div
+        ref={topScrollRef}
+        onScroll={syncFromTop}
+        className="overflow-x-auto table-scroll shrink-0"
+        style={{ height: 12 }}
+      >
+        <div ref={topScrollInnerRef} style={{ height: 1 }} />
+      </div>
+
       {/* Scrollable table */}
-      <div className="overflow-auto flex-1 bg-gray-950">
+      <div
+        ref={scrollRef}
+        onScroll={syncFromMain}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUp}
+        onMouseLeave={onMouseUp}
+        className="overflow-auto flex-1 bg-gray-950 table-scroll"
+        style={{ cursor: 'grab' }}
+      >
         <table className="border-collapse text-xs w-max min-w-full">
           <thead>
             {/*
@@ -118,7 +201,7 @@ export default function AuditTable({
                   <th
                     key={cat.id}
                     colSpan={colSpan}
-                    className={`border-b border-r border-gray-700 text-center align-middle px-0 ${cat.headerBg}`}
+                    className={`border-b border-r border-gray-700 text-center align-middle px-0 overflow-hidden max-w-0 ${cat.headerBg}`}
                   >
                     {/* Category toggle button — full cell is clickable */}
                     <button
@@ -128,7 +211,7 @@ export default function AuditTable({
                     >
                       {/* Chevron shows open/closed state clearly */}
                       <span className="text-[10px] shrink-0">{isOpen ? '▾' : '▸'}</span>
-                      <span className="whitespace-nowrap">{cat.name}</span>
+                      <span className="truncate">{cat.name}</span>
                       <span className="opacity-50 text-[10px] whitespace-nowrap">
                         {isOpen ? `${cat.checks.length} checks` : `${cat.checks.length}`}
                       </span>
@@ -271,8 +354,15 @@ export default function AuditTable({
                   </td>
 
                   {/* Actions — sticky right-0 */}
-                  <td className={`sticky right-0 z-10 ${rowBg} group-hover:bg-blue-950/30 border-b border-l border-gray-800 px-2 py-2 text-center min-w-[72px]`}>
+                  <td className={`sticky right-0 z-10 ${rowBg} group-hover:bg-blue-950/30 border-b border-l border-gray-800 px-2 py-2 text-center min-w-[96px]`}>
                     <div className="flex items-center justify-center gap-1">
+                      <button
+                        onClick={() => setScreenshotPageId(page.id)}
+                        className={`p-1 rounded hover:bg-gray-700 transition-colors text-sm ${page.screenshots?.length ? 'text-green-400' : 'text-gray-600 hover:text-gray-400'}`}
+                        title={page.screenshots?.length ? `${page.screenshots.length} screenshot${page.screenshots.length !== 1 ? 's' : ''}` : 'Add screenshots'}
+                      >
+                        📷
+                      </button>
                       <button
                         onClick={() => setEditingNotes(page.id)}
                         className={`p-1 rounded hover:bg-gray-700 transition-colors text-sm ${page.notes ? 'text-blue-400' : 'text-gray-600 hover:text-gray-400'}`}

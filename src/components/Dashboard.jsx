@@ -1,11 +1,20 @@
+import { useRef } from 'react'
 import { projectStats } from '../utils/stats'
 
 export default function Dashboard({ project }) {
   const stats = projectStats(project)
+  const scrollRef = useRef(null)
+
+  function handleWheel(e) {
+    if (e.deltaY !== 0) {
+      e.preventDefault()
+      scrollRef.current.scrollLeft += e.deltaY
+    }
+  }
 
   return (
     <div className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-6 py-4">
-      <div className="flex flex-wrap gap-3">
+      <div ref={scrollRef} onWheel={handleWheel} className="flex gap-3 overflow-x-auto pb-2 stat-scroll">
         <StatCard label="Pages" value={stats.pageCount} />
         <StatCard
           label="Passed"
@@ -52,7 +61,7 @@ const colorMap = {
 
 function StatCard({ label, value, sub, color = 'default' }) {
   return (
-    <div className={`flex flex-col px-4 py-2.5 rounded-lg ${colorMap[color]} min-w-[90px]`}>
+    <div className={`flex flex-col px-4 py-2.5 rounded-lg shrink-0 ${colorMap[color]} min-w-[90px]`}>
       <span className="text-xs opacity-70 font-medium">{label}</span>
       <span className="text-xl font-bold leading-tight">{value}</span>
       {sub && <span className="text-xs opacity-60 mt-0.5">{sub}</span>}
